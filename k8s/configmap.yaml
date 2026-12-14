@@ -1,0 +1,8 @@
+﻿apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notes-config
+data:
+  S3_ENDPOINT: "http://minio.storage.svc.cluster.local:9000"
+  S3_BUCKET: "notes-bucket"
+  AWS_REGION: "us-east-1"

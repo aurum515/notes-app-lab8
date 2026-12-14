@@ -1,0 +1,77 @@
+﻿name: CI/CD Notes App
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and run tests
+        run: |
+          pip install -r requirements.txt flake8
+          flake8 app.py tests --max-line-length=120
+          PYTHONPATH=. pytest -v
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image tagged with commit SHA
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:latest
+
+  deploy-with-rollback:
+    needs: test-and-build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout manifests
+        uses: actions/checkout@v4
+
+      - name: Deploy new image tag and rollback on failure
+        env:
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+        run: |
+          if [ -z "$KUBE_CONFIG_DATA" ]; then
+            echo "Cluster kubeconfig secret is not set; skipping remote rollout step."
+            echo "Target image: ${{ env.IMAGE_NAME }}:${{ github.sha }}"
+            exit 0
+          fi
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG_DATA" | base64 -d > ~/.kube/config
+          kubectl apply -f k8s/
+          kubectl set image deployment/notes-app notes-app=${{ env.IMAGE_NAME }}:${{ github.sha }}
+          if ! kubectl rollout status deployment/notes-app --timeout=90s; then
+            echo "Rollout failed! Rolling back to previous stable revision..."
+            kubectl rollout undo deployment/notes-app
+            exit 1
+          fi

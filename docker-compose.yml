@@ -1,0 +1,36 @@
+﻿services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: notes
+      POSTGRES_PASSWORD: notespassword
+      POSTGRES_DB: notesdb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notes -d notesdb"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: local/minio:latest
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: notesadmin
+      MINIO_ROOT_PASSWORD: NotesS3Pass2026
+
+  app:
+    build: .
+    image: notes-app:v1
+    ports:
+      - "8001:8000"
+    environment:
+      DATABASE_URL: postgresql://notes:notespassword@db:5432/notesdb
+      S3_ENDPOINT: http://minio:9000
+      S3_KEY: notesadmin
+      S3_SECRET: NotesS3Pass2026
+      S3_BUCKET: notes-bucket
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_started
